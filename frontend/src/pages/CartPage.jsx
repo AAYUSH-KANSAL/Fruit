@@ -1,431 +1,302 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
 import { fetchCartQuote, placeOrder } from '../api/api';
-import { useCart } from '../context/CartContext';
 
-const getCategoryClass = (category) => {
-  switch (category) {
-    case 'Fruits':
-      return 'cat-fruits';
-    case 'Vegetables':
-      return 'cat-vegetables';
-    case 'Dairy':
-      return 'cat-dairy';
-    case 'Bakery':
-      return 'cat-bakery';
-    default:
-      return 'cat-vegetables';
-  }
+const CAT_CLASS = {
+  Fruits: 'cat-fruits',
+  Vegetables: 'cat-vegetables',
+  Dairy: 'cat-dairy',
+  Bakery: 'cat-bakery',
 };
 
-const CartPage = () => {
-  const {
-    items,
-    coupon,
-    incrementItem,
-    decrementItem,
-    setItemQty,
-    syncMeta,
-    removeItem,
-    setCoupon,
-    clearCart,
-  } = useCart();
-
+export default function CartPage({
+  cart,
+  coupon,
+  onSetCoupon,
+  onUpdateQty,
+  onSyncMeta,
+  onRemove,
+  onClearCart,
+  navigate,
+}) {
   const [couponInput, setCouponInput] = useState(coupon || '');
   const [couponError, setCouponError] = useState('');
-
   const [quote, setQuote] = useState(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [quoteError, setQuoteError] = useState('');
-
   const [submitting, setSubmitting] = useState(false);
   const [orderError, setOrderError] = useState('');
-  const [conflictIds, setConflictIds] = useState([]);
-  const [confirmedOrder, setConfirmedOrder] = useState(null);
+  const [confirmed, setConfirmed] = useState(null);
+  const [refreshTick, setRefreshTick] = useState(0);
 
-  const [quoteRefreshTick, setQuoteRefreshTick] = useState(0);
-  const [autoCorrectedMessages, setAutoCorrectedMessages] = useState({});
+  const reqIdRef = useRef(0);
+  const cartRef = useRef(cart);
+  cartRef.current = cart;
 
-  const requestIdRef = useRef(0);
-  const abortRef = useRef(null);
+  const cartKey = cart.map((i) => `${i.productId}:${i.qty}`).join('|');
 
   useEffect(() => {
     setCouponInput(coupon || '');
   }, [coupon]);
 
-  const requestQuote = useCallback(
-    async (cartItems, activeCoupon) => {
-      if (!cartItems || cartItems.length === 0) {
-        setQuote(null);
-        setQuoteError('');
-        setCouponError('');
-        setQuoteLoading(false);
-        return;
-      }
+  useEffect(() => {
+    const items = cartRef.current;
+    if (items.length === 0) {
+      setQuote(null);
+      setQuoteError('');
+      setCouponError('');
+      setQuoteLoading(false);
+      return;
+    }
 
-      const currentRequestId = requestIdRef.current + 1;
-      requestIdRef.current = currentRequestId;
+    const controller = new AbortController();
+    const id = ++reqIdRef.current;
 
-      if (abortRef.current) {
-        abortRef.current.abort();
-      }
-      const controller = new AbortController();
-      abortRef.current = controller;
-
+    const timer = setTimeout(async () => {
       setQuoteLoading(true);
       setQuoteError('');
-
       try {
-        const data = await fetchCartQuote(
-          { items: cartItems, coupon: activeCoupon },
-          controller.signal
-        );
-
-        if (requestIdRef.current !== currentRequestId) return;
+        const data = await fetchCartQuote({ items, coupon }, controller.signal);
+        if (id !== reqIdRef.current) return;
 
         setQuote(data);
         setCouponError('');
+        if (data.lines?.length) onSyncMeta(data.lines);
 
-        if (Array.isArray(data.lines) && data.lines.length > 0) {
-          syncMeta(data.lines);
-        }
-
-        // Auto-correct any over-stock items to available stock (keep out-of-stock flagged)
-        if (Array.isArray(data.issues) && data.issues.length > 0) {
-          const nextMessages = {};
+        // Auto-correct over-stock items
+        if (data.issues?.length) {
           for (const issue of data.issues) {
-            nextMessages[issue.productId] = issue.message;
-            if (
-              issue.reason === 'over_stock' &&
-              issue.availableQty > 0
-            ) {
-              setItemQty(
-                issue.productId,
-                issue.availableQty,
-                issue.availableQty
-              );
+            if (issue.reason === 'over_stock' && issue.availableQty > 0) {
+              onUpdateQty(issue.productId, issue.availableQty, issue.availableQty);
             }
           }
-          setAutoCorrectedMessages((prev) => ({ ...prev, ...nextMessages }));
         }
       } catch (err) {
-        if (err.name === 'AbortError') return;
-        if (requestIdRef.current !== currentRequestId) return;
-
+        if (err.name === 'AbortError' || id !== reqIdRef.current) return;
         if (err.status === 422) {
-          // Invalid or ineligible coupon — show server message inline, re-quote without coupon
           setCouponError(err.message);
-          setCoupon('');
+          onSetCoupon('');
           try {
-            const fallbackQuote = await fetchCartQuote(
-              { items: cartItems, coupon: '' },
+            const fallback = await fetchCartQuote(
+              { items, coupon: '' },
               controller.signal
             );
-            if (requestIdRef.current === currentRequestId) {
-              setQuote(fallbackQuote);
-            }
-          } catch (fallbackErr) {
-            if (fallbackErr.name !== 'AbortError') {
-              setQuoteError(fallbackErr.message || 'Unable to compute quote.');
-            }
+            if (id === reqIdRef.current) setQuote(fallback);
+          } catch (fbErr) {
+            if (fbErr.name !== 'AbortError') setQuoteError(fbErr.message);
           }
         } else {
-          setQuoteError(err.message || 'Failed to load cart quote.');
+          setQuoteError(err.message || 'Failed to calculate quote.');
         }
       } finally {
-        if (requestIdRef.current === currentRequestId) {
-          setQuoteLoading(false);
-        }
+        if (id === reqIdRef.current) setQuoteLoading(false);
       }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    []
-  );
-
-  const itemsRef = useRef(items);
-  itemsRef.current = items;
-
-  const itemsKey = items
-    .map((item) => `${item.productId}:${item.qty}`)
-    .join('|');
-
-  // Debounced quote call whenever cart item IDs/quantities or coupon change
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      requestQuote(itemsRef.current, coupon);
     }, 200);
 
     return () => {
       clearTimeout(timer);
+      controller.abort();
     };
-  }, [itemsKey, coupon, quoteRefreshTick, requestQuote]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cartKey, coupon, refreshTick]);
 
-  const handleApplyCoupon = async (e) => {
+  const handleApplyCoupon = (e) => {
     e.preventDefault();
-    const trimmed = couponInput.trim();
-    if (!trimmed) {
+    const code = couponInput.trim();
+    if (!code) {
       setCouponError('Please enter a coupon code.');
       return;
     }
-
     setCouponError('');
     setOrderError('');
-    setCoupon(trimmed);
-  };
-
-  const handleRemoveCoupon = () => {
-    setCouponInput('');
-    setCouponError('');
-    setCoupon('');
+    onSetCoupon(code);
   };
 
   const handlePlaceOrder = async () => {
-    if (submitting || items.length === 0) return;
-
+    if (submitting || cart.length === 0) return;
     setSubmitting(true);
     setOrderError('');
-    setConflictIds([]);
-
     try {
-      const result = await placeOrder({ items, coupon });
-      setConfirmedOrder(result.order);
-      clearCart();
+      const res = await placeOrder({ items: cart, coupon });
+      setConfirmed(res.order);
+      onClearCart();
       setQuote(null);
-      setAutoCorrectedMessages({});
     } catch (err) {
       if (err.status === 409) {
-        const failedIds = Array.isArray(err.errors) ? err.errors : [];
-        setConflictIds(failedIds);
-
-        const failedNames = failedIds
-          .map((id) => {
-            const match = items.find((i) => i.productId === id);
-            return match ? match.name : id;
-          })
+        const failed = (err.errors || [])
+          .map((fid) => cart.find((i) => i.productId === fid)?.name || fid)
           .join(', ');
-
         setOrderError(
-          failedNames
-            ? `Stock changed for: ${failedNames}. Your cart quote has been refreshed.`
-            : err.message || 'Stock conflict occurred. Please review your cart.'
+          failed
+            ? `Stock changed for: ${failed}. Quote refreshed.`
+            : err.message
         );
-        // Refresh quote from server
-        setQuoteRefreshTick((t) => t + 1);
+        setRefreshTick((t) => t + 1);
       } else if (err.status === 422) {
         setCouponError(err.message);
-        setCoupon('');
+        onSetCoupon('');
       } else {
-        setOrderError(err.message || 'Failed to place order. Please try again.');
+        setOrderError(err.message || 'Order failed. Please try again.');
       }
     } finally {
       setSubmitting(false);
     }
   };
 
-  // Order confirmation screen
-  if (confirmedOrder) {
+  if (confirmed) {
     return (
-      <main className="page-container">
-        <div className="order-confirmation">
-          <div className="confirmation-icon" aria-hidden="true">
-            ✓
-          </div>
-          <h1 className="page-title">Order placed successfully!</h1>
-          <p className="page-subtitle">
-            Thank you for shopping with FreshCart. Your fresh groceries are on
-            the way.
+      <main className="container py-5">
+        <div className="card mx-auto text-center p-4 border" style={{ maxWidth: 480 }}>
+          <div className="fs-1 text-success mb-2">✓</div>
+          <h3 className="fw-bold mb-1">Order placed successfully!</h3>
+          <p className="text-secondary small mb-3">
+            Thank you for shopping with FreshCart.
           </p>
-
-          <div className="confirmation-card">
-            <div className="confirmation-row">
+          <div className="bg-light border rounded p-3 text-start mb-3 small">
+            <div className="d-flex justify-content-between mb-1">
               <span className="text-secondary">Order ID</span>
-              <span className="confirmation-id">{confirmedOrder._id}</span>
+              <span className="font-monospace fw-semibold">{confirmed._id}</span>
             </div>
-            <div className="confirmation-row">
-              <span className="text-secondary">Items</span>
-              <span>{confirmedOrder.items.length}</span>
-            </div>
-            <div className="confirmation-row">
+            <div className="d-flex justify-content-between mb-1">
               <span className="text-secondary">Subtotal</span>
-              <span>₹{confirmedOrder.subtotal}</span>
+              <span>₹{confirmed.subtotal}</span>
             </div>
-            <div className="confirmation-row">
+            <div className="d-flex justify-content-between mb-1">
               <span className="text-secondary">Delivery Fee</span>
-              <span>
-                {confirmedOrder.deliveryFee === 0
-                  ? 'Free'
-                  : `₹${confirmedOrder.deliveryFee}`}
-              </span>
+              <span>{confirmed.deliveryFee === 0 ? 'Free' : `₹${confirmed.deliveryFee}`}</span>
             </div>
-            {confirmedOrder.discount > 0 && (
-              <div className="confirmation-row discount-row">
-                <span>Discount ({confirmedOrder.coupon})</span>
-                <span>−₹{confirmedOrder.discount}</span>
+            {confirmed.discount > 0 && (
+              <div className="d-flex justify-content-between text-success fw-semibold mb-1">
+                <span>Discount ({confirmed.coupon})</span>
+                <span>−₹{confirmed.discount}</span>
               </div>
             )}
-            <div className="confirmation-row confirmation-total">
+            <div className="d-flex justify-content-between fw-bold border-top pt-2 mt-2">
               <span>Total Paid</span>
-              <span>₹{confirmedOrder.total}</span>
+              <span>₹{confirmed.total}</span>
             </div>
           </div>
-
-          <Link to="/shop" className="btn-primary confirmation-btn">
+          <button
+            type="button"
+            className="btn btn-brand text-white fw-semibold"
+            onClick={() => navigate('/shop')}
+          >
             Continue Shopping
-          </Link>
+          </button>
         </div>
       </main>
     );
   }
 
-  // Empty cart state
-  if (items.length === 0) {
+  if (cart.length === 0) {
     return (
-      <main className="page-container">
-        <div className="empty-state">
-          <h1 className="empty-title">Your cart is empty</h1>
-          <p className="empty-subtitle">
+      <main className="container py-5">
+        <div className="card text-center py-5 border">
+          <h4 className="fw-semibold mb-2">Your cart is empty</h4>
+          <p className="text-secondary small mb-3">
             Looks like you haven&apos;t added any groceries yet.
           </p>
-          <Link to="/shop" className="btn-primary">
-            Browse Shop
-          </Link>
+          <div>
+            <button
+              type="button"
+              className="btn btn-brand text-white px-4 fw-semibold"
+              onClick={() => navigate('/shop')}
+            >
+              Browse Shop
+            </button>
+          </div>
         </div>
       </main>
     );
   }
 
-  const lineMap = new Map(
-    (quote && Array.isArray(quote.lines) ? quote.lines : []).map((l) => [
-      l.productId,
-      l,
-    ])
-  );
-  const issueMap = new Map(
-    (quote && Array.isArray(quote.issues) ? quote.issues : []).map((i) => [
-      i.productId,
-      i,
-    ])
-  );
-
-  const hasBlockingIssues =
-    quote && Array.isArray(quote.issues) && quote.issues.length > 0;
-  const disablePlaceOrder =
-    submitting || quoteLoading || !quote || hasBlockingIssues;
+  const lineMap = new Map((quote?.lines || []).map((l) => [l.productId, l]));
+  const issueMap = new Map((quote?.issues || []).map((i) => [i.productId, i]));
+  const hasIssues = Boolean(quote?.issues?.length);
 
   return (
-    <main className="page-container">
-      <section className="page-header">
-        <h1 className="page-title">
-          Your Cart ({items.length} {items.length === 1 ? 'item' : 'items'})
+    <main className="container py-4">
+      <div className="mb-4">
+        <h1 className="fw-bold fs-2 mb-1">
+          Your Cart ({cart.length} {cart.length === 1 ? 'item' : 'items'})
         </h1>
-        <p className="page-subtitle">
+        <p className="text-secondary mb-0">
           Review your items before placing the order.
         </p>
-      </section>
+      </div>
 
-      {quoteError && (
-        <div className="state-banner state-error" role="alert">
-          <p>{quoteError}</p>
-        </div>
-      )}
+      {quoteError && <div className="alert alert-danger">{quoteError}</div>}
+      {orderError && <div className="alert alert-danger">{orderError}</div>}
 
-      {orderError && (
-        <div className="state-banner state-error" role="alert">
-          <p>{orderError}</p>
-        </div>
-      )}
-
-      <div className="cart-layout">
-        <div className="cart-items-column">
-          <div className="cart-list">
-            {items.map((item) => {
-              const serverLine = lineMap.get(item.productId);
+      <div className="row g-4 align-items-start">
+        <div className="col-12 col-lg-8">
+          <div className="card border overflow-hidden mb-3">
+            {cart.map((item) => {
+              const line = lineMap.get(item.productId);
               const issue = issueMap.get(item.productId);
-              const isConflict = conflictIds.includes(item.productId);
-
-              const name = (serverLine && serverLine.name) || item.name;
-              const category =
-                (serverLine && serverLine.category) || item.category;
-              const unit = (serverLine && serverLine.unit) || item.unit;
-              const unitPrice = serverLine ? serverLine.price : null;
-              const lineTotal = serverLine ? serverLine.lineTotal : null;
-              const maxStock = serverLine ? serverLine.stock : item.stock;
-              const catClass = getCategoryClass(category);
-              const initial = name ? name.charAt(0).toUpperCase() : '?';
-
-              const warningMsg =
-                (issue && issue.message) ||
-                autoCorrectedMessages[item.productId] ||
-                (isConflict ? 'Insufficient stock available.' : '');
+              const name = line?.name || item.name;
+              const category = line?.category || item.category;
+              const unit = line?.unit || item.unit;
+              const price = line?.price ?? null;
+              const total = line?.lineTotal ?? null;
+              const stock = line?.stock ?? item.stock;
+              const catClass = CAT_CLASS[category] || 'cat-vegetables';
 
               return (
                 <div
                   key={item.productId}
-                  className={`cart-row ${
-                    issue || isConflict ? 'cart-row-error' : ''
+                  className={`d-flex flex-wrap align-items-center justify-content-between gap-3 p-3 border-bottom ${
+                    issue ? 'bg-danger-subtle' : 'bg-white'
                   }`}
                 >
-                  <div className={`cart-tile ${catClass}`}>
-                    <span>{initial}</span>
+                  <div className="d-flex align-items-center gap-3">
+                    <div className={`cart-tile fw-bold fs-4 rounded ${catClass}`}>
+                      {name ? name[0].toUpperCase() : '?'}
+                    </div>
+                    <div>
+                      <div className="fw-semibold">{name}</div>
+                      <div className="text-secondary small">
+                        {price !== null ? `₹${price}` : '—'}
+                        {unit ? ` / ${unit}` : ''}
+                      </div>
+                      {issue && (
+                        <div className="text-danger small fw-medium mt-1">
+                          {issue.message}
+                        </div>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="cart-item-info">
-                    <h3 className="cart-item-name">{name || 'Product'}</h3>
-                    <p className="cart-item-unit">
-                      {unitPrice !== null ? `₹${unitPrice}` : '—'}
-                      {unit ? ` / ${unit}` : ''}
-                    </p>
-                    {warningMsg && (
-                      <p className="cart-inline-error" role="alert">
-                        {warningMsg}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="cart-item-actions">
-                    <div className="qty-stepper">
+                  <div className="d-flex align-items-center gap-3">
+                    <div className="btn-group btn-group-sm border rounded">
                       <button
                         type="button"
-                        className="stepper-btn"
-                        onClick={() => decrementItem(item.productId)}
-                        aria-label={`Decrease quantity of ${name}`}
+                        className="btn btn-light px-2"
+                        onClick={() => onUpdateQty(item.productId, item.qty - 1, stock)}
                       >
                         −
                       </button>
-                      <span className="stepper-value">{item.qty}</span>
+                      <span className="btn btn-white disabled text-dark fw-semibold px-2 opacity-100">
+                        {item.qty}
+                      </span>
                       <button
                         type="button"
-                        className="stepper-btn"
-                        onClick={() =>
-                          incrementItem(item.productId, maxStock)
-                        }
-                        disabled={maxStock > 0 && item.qty >= maxStock}
-                        aria-label={`Increase quantity of ${name}`}
+                        className="btn btn-light px-2"
+                        disabled={stock > 0 && item.qty >= stock}
+                        onClick={() => onUpdateQty(item.productId, item.qty + 1, stock)}
                       >
                         +
                       </button>
                     </div>
 
-                    <div className="cart-line-total">
-                      {quoteLoading && lineTotal === null
-                        ? '...'
-                        : lineTotal !== null
-                        ? `₹${lineTotal}`
-                        : '—'}
+                    <div className="fw-bold text-end" style={{ minWidth: 60 }}>
+                      {total !== null ? `₹${total}` : '—'}
                     </div>
 
                     <button
                       type="button"
-                      className="btn-remove"
-                      onClick={() => {
-                        removeItem(item.productId);
-                        setAutoCorrectedMessages((prev) => {
-                          const next = { ...prev };
-                          delete next[item.productId];
-                          return next;
-                        });
-                      }}
-                      aria-label={`Remove ${name} from cart`}
+                      className="btn btn-sm text-danger fw-bold fs-5 px-2 py-0"
+                      onClick={() => onRemove(item.productId)}
+                      aria-label={`Remove ${name}`}
                     >
                       ×
                     </button>
@@ -435,115 +306,107 @@ const CartPage = () => {
             })}
           </div>
 
-          <Link to="/shop" className="continue-shopping-link">
+          <a
+            href="/shop"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate('/shop');
+            }}
+            className="text-decoration-none fw-semibold brand-green"
+          >
             ← Continue Shopping
-          </Link>
+          </a>
         </div>
 
-        <aside className="order-summary-panel" aria-label="Order Summary">
-          <h2 className="panel-heading">Order Summary</h2>
+        <div className="col-12 col-lg-4">
+          <div className="card border p-4 bg-white">
+            <h5 className="fw-semibold mb-3">Order Summary</h5>
 
-          <div className="summary-rows">
-            <div className="summary-row">
+            <div className="d-flex justify-content-between mb-2 small">
               <span>Subtotal</span>
-              <span>
-                {quote ? `₹${quote.subtotal}` : quoteLoading ? '...' : '—'}
-              </span>
+              <span>{quote ? `₹${quote.subtotal}` : '—'}</span>
             </div>
-
-            <div className="summary-row">
+            <div className="d-flex justify-content-between mb-2 small">
               <span>Delivery Fee</span>
-              <span
-                className={
-                  quote && quote.deliveryFee === 0 ? 'text-green-bold' : ''
-                }
-              >
+              <span className={quote?.deliveryFee === 0 ? 'text-success fw-semibold' : ''}>
                 {quote
                   ? quote.deliveryFee === 0
                     ? 'Free'
                     : `₹${quote.deliveryFee}`
-                  : quoteLoading
-                  ? '...'
                   : '—'}
               </span>
             </div>
-
-            {quote && quote.discount > 0 && (
-              <div className="summary-row discount-row">
+            {quote?.discount > 0 && (
+              <div className="d-flex justify-content-between mb-2 small text-success fw-semibold">
                 <span>Discount ({quote.coupon})</span>
                 <span>−₹{quote.discount}</span>
               </div>
             )}
-          </div>
 
-          <form className="coupon-form" onSubmit={handleApplyCoupon}>
-            <div className="coupon-input-group">
-              <input
-                type="text"
-                className="coupon-input"
-                placeholder="Coupon code"
-                value={couponInput}
-                onChange={(e) => setCouponInput(e.target.value)}
-                aria-label="Coupon code"
-              />
-              <button
-                type="submit"
-                className="btn-apply-coupon"
-                disabled={quoteLoading}
-              >
-                Apply
-              </button>
+            <form className="my-3" onSubmit={handleApplyCoupon}>
+              <div className="input-group input-group-sm">
+                <input
+                  type="text"
+                  className="form-control"
+                  placeholder="Coupon code"
+                  value={couponInput}
+                  onChange={(e) => setCouponInput(e.target.value)}
+                />
+                <button
+                  type="submit"
+                  className="btn btn-outline-secondary fw-semibold"
+                  disabled={quoteLoading}
+                >
+                  Apply
+                </button>
+              </div>
+              {couponError && (
+                <div className="text-danger small mt-1">{couponError}</div>
+              )}
+              {quote?.coupon && (
+                <button
+                  type="button"
+                  className="btn btn-link btn-sm text-danger p-0 mt-1"
+                  onClick={() => {
+                    setCouponInput('');
+                    setCouponError('');
+                    onSetCoupon('');
+                  }}
+                >
+                  Remove coupon
+                </button>
+              )}
+            </form>
+
+            <hr />
+
+            <div className="d-flex justify-content-between fw-bold fs-5 mb-3">
+              <span>Total</span>
+              <span>{quote ? `₹${quote.total}` : '—'}</span>
             </div>
 
-            {couponError && (
-              <p className="coupon-error" role="alert">
-                {couponError}
-              </p>
-            )}
+            <button
+              type="button"
+              className="btn btn-brand text-white w-100 fw-semibold py-2"
+              disabled={submitting || quoteLoading || !quote || hasIssues}
+              onClick={handlePlaceOrder}
+            >
+              {submitting ? (
+                <>
+                  <span className="spinner-border spinner-border-sm me-2" />
+                  Placing Order...
+                </>
+              ) : (
+                'Place Order'
+              )}
+            </button>
 
-            {quote && quote.coupon && (
-              <button
-                type="button"
-                className="btn-remove-coupon"
-                onClick={handleRemoveCoupon}
-              >
-                Remove coupon
-              </button>
-            )}
-          </form>
-
-          <div className="summary-divider" />
-
-          <div className="summary-total-row">
-            <span>Total</span>
-            <span>
-              {quote ? `₹${quote.total}` : quoteLoading ? '...' : '—'}
-            </span>
+            <p className="text-secondary small text-center mt-2 mb-0">
+              Free delivery on orders of ₹500 or more
+            </p>
           </div>
-
-          <button
-            type="button"
-            className="btn-primary btn-place-order"
-            onClick={handlePlaceOrder}
-            disabled={disablePlaceOrder}
-          >
-            {submitting ? (
-              <span className="spinner-wrap">
-                <span className="spinner" aria-hidden="true" />
-                Placing Order...
-              </span>
-            ) : (
-              'Place Order'
-            )}
-          </button>
-
-          <p className="delivery-helper-text">
-            Free delivery on orders of ₹500 or more
-          </p>
-        </aside>
+        </div>
       </div>
     </main>
   );
-};
-
-export default CartPage;
+}

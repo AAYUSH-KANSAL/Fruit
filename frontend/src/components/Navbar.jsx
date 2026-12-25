@@ -1,87 +1,62 @@
-import React from 'react';
-import { Link, NavLink, useNavigate, useLocation } from 'react-router-dom';
-import { useCart } from '../context/CartContext';
-
-const Navbar = ({ searchValue, onSearchChange }) => {
-  const { distinctCount } = useCart();
-  const navigate = useNavigate();
-  const location = useLocation();
-
-  const handleInputChange = (e) => {
-    const val = e.target.value;
-    onSearchChange(val);
-    if (location.pathname !== '/shop') {
-      navigate('/shop');
-    }
+export default function Navbar({ path, navigate, cartCount, search, onSearch }) {
+  const go = (e, to) => {
+    e.preventDefault();
+    navigate(to);
   };
 
   return (
-    <header className="navbar">
-      <div className="navbar-inner">
-        <div className="navbar-left">
-          <Link to="/shop" className="brand-logo">
+    <nav className="navbar bg-white border-bottom sticky-top" style={{ height: 64 }}>
+      <div className="container d-flex align-items-center justify-content-between gap-3">
+        <div className="d-flex align-items-center gap-4 flex-grow-1">
+          <a
+            href="/shop"
+            onClick={(e) => go(e, '/shop')}
+            className="fw-bold fs-4 text-decoration-none brand-green"
+          >
             FreshCart
-          </Link>
+          </a>
 
-          <nav className="nav-links" aria-label="Main navigation">
-            <NavLink
-              to="/shop"
-              className={({ isActive }) =>
-                `nav-link ${isActive ? 'nav-link-active' : ''}`
-              }
+          <div className="d-flex align-items-center gap-3">
+            <a
+              href="/shop"
+              onClick={(e) => go(e, '/shop')}
+              className={`nav-tab ${path === '/shop' ? 'active' : ''}`}
             >
               Shop
-            </NavLink>
-            <NavLink
-              to="/cart"
-              className={({ isActive }) =>
-                `nav-link ${isActive ? 'nav-link-active' : ''}`
-              }
+            </a>
+            <a
+              href="/cart"
+              onClick={(e) => go(e, '/cart')}
+              className={`nav-tab ${path === '/cart' ? 'active' : ''}`}
             >
               Cart
-            </NavLink>
-          </nav>
-
-          <div className="navbar-search">
-            <input
-              type="search"
-              className="search-input"
-              placeholder="Search groceries..."
-              value={searchValue}
-              onChange={handleInputChange}
-              aria-label="Search groceries"
-            />
+            </a>
           </div>
+
+          <input
+            type="search"
+            className="form-control search-box d-none d-md-block"
+            placeholder="Search groceries..."
+            value={search}
+            onChange={(e) => onSearch(e.target.value)}
+            aria-label="Search groceries"
+          />
         </div>
 
-        <Link to="/cart" className="cart-nav-button" aria-label="Open cart">
-          <div className="cart-icon-wrap">
-            <svg
-              width="24"
-              height="24"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <circle cx="9" cy="21" r="1" />
-              <circle cx="20" cy="21" r="1" />
-              <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6" />
-            </svg>
-            {distinctCount > 0 && (
-              <span className="cart-badge" data-testid="cart-badge">
-                {distinctCount}
-              </span>
-            )}
-          </div>
-          <span className="cart-nav-label">Cart</span>
-        </Link>
+        <a
+          href="/cart"
+          onClick={(e) => go(e, '/cart')}
+          className="btn btn-light position-relative d-flex align-items-center gap-2 border"
+        >
+          <span aria-hidden="true">🛒</span>
+          <span className="fw-medium">Cart</span>
+          {cartCount > 0 && (
+            <span className="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger">
+              {cartCount}
+            </span>
+          )}
+        </a>
       </div>
-    </header>
+    </nav>
   );
-};
-
-export default Navbar;
+}

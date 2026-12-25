@@ -1,167 +1,119 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { fetchProducts } from '../api/api';
 import ProductCard from '../components/ProductCard';
 
 const CATEGORIES = ['All', 'Fruits', 'Vegetables', 'Dairy', 'Bakery'];
-const SORT_OPTIONS = [
-  { value: 'price_asc', label: 'Price Low → High' },
-  { value: 'price_desc', label: 'Price High → Low' },
-  { value: 'name_asc', label: 'Name A → Z' },
-];
-const PAGE_LIMIT = 8;
 
-const ShopPage = ({ debouncedSearch }) => {
+export default function ShopPage({ search, cart, onAdd, onUpdateQty }) {
   const [category, setCategory] = useState('All');
   const [sort, setSort] = useState('price_asc');
   const [page, setPage] = useState(1);
+  const [retry, setRetry] = useState(0);
 
   const [products, setProducts] = useState([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');
-  const [retryTick, setRetryTick] = useState(0);
 
-  // Guard against stale/out-of-order API responses
-  const requestIdRef = useRef(0);
-  const abortRef = useRef(null);
+  const reqIdRef = useRef(0);
 
-  // Reset to page 1 when filters/search/sort change
   useEffect(() => {
     setPage(1);
-  }, [category, sort, debouncedSearch]);
+  }, [category, sort, search]);
 
   useEffect(() => {
-    const currentRequestId = requestIdRef.current + 1;
-    requestIdRef.current = currentRequestId;
-
-    if (abortRef.current) {
-      abortRef.current.abort();
-    }
+    const id = ++reqIdRef.current;
     const controller = new AbortController();
-    abortRef.current = controller;
 
-    const loadProducts = async () => {
-      if (page === 1) {
-        setLoading(true);
-      } else {
-        setLoadingMore(true);
-      }
-      setError('');
+    page === 1 ? setLoading(true) : setLoadingMore(true);
+    setError('');
 
-      try {
-        const data = await fetchProducts(
-          {
-            category,
-            search: debouncedSearch,
-            sort,
-            page,
-            limit: PAGE_LIMIT,
-          },
-          controller.signal
-        );
-
-        // Ignore stale responses
-        if (requestIdRef.current !== currentRequestId) return;
-
-        if (page === 1) {
-          setProducts(data.items || []);
-        } else {
-          setProducts((prev) => {
-            const existingIds = new Set(prev.map((p) => p._id));
-            const newItems = (data.items || []).filter(
-              (p) => !existingIds.has(p._id)
-            );
-            return [...prev, ...newItems];
-          });
-        }
-        setTotal(typeof data.total === 'number' ? data.total : 0);
-      } catch (err) {
-        if (err.name === 'AbortError') return;
-        if (requestIdRef.current !== currentRequestId) return;
+    fetchProducts({ category, search, sort, page, limit: 8 }, controller.signal)
+      .then((data) => {
+        if (id !== reqIdRef.current) return;
+        setProducts((prev) => {
+          if (page === 1) return data.items || [];
+          const seen = new Set(prev.map((p) => p._id));
+          return [...prev, ...(data.items || []).filter((p) => !seen.has(p._id))];
+        });
+        setTotal(data.total || 0);
+      })
+      .catch((err) => {
+        if (err.name === 'AbortError' || id !== reqIdRef.current) return;
         setError(err.message || 'Failed to load products.');
-      } finally {
-        if (requestIdRef.current === currentRequestId) {
+      })
+      .finally(() => {
+        if (id === reqIdRef.current) {
           setLoading(false);
           setLoadingMore(false);
         }
-      }
-    };
+      });
 
-    loadProducts();
+    return () => controller.abort();
+  }, [category, sort, search, page, retry]);
 
-    return () => {
-      controller.abort();
-    };
-  }, [category, sort, debouncedSearch, page, retryTick]);
-
-  const handleCategoryChange = (nextCategory) => {
-    setCategory(nextCategory);
-    setPage(1);
+  const getQty = (id) => {
+    const item = cart.find((i) => i.productId === id);
+    return item ? item.qty : 0;
   };
-
-  const handleSortChange = (e) => {
-    setSort(e.target.value);
-    setPage(1);
-  };
-
-  const handleLoadMore = () => {
-    if (!loadingMore && products.length < total) {
-      setPage((prev) => prev + 1);
-    }
-  };
-
-  const hasMore = products.length < total;
 
   return (
-    <main className="page-container">
-      <section className="page-header">
-        <h1 className="page-title">Fresh groceries, delivered fast</h1>
-        <p className="page-subtitle">
+    <main className="container py-4">
+      <div className="mb-4">
+        <h1 className="fw-bold fs-2 mb-1">Fresh groceries, delivered fast</h1>
+        <p className="text-secondary mb-0">
           Pick your essentials and we&apos;ll bring them to your door.
         </p>
-      </section>
+      </div>
 
-      <section className="shop-controls">
-        <div className="category-chips" role="group" aria-label="Filter by category">
+      <div className="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
+        <div className="d-flex flex-wrap gap-2">
           {CATEGORIES.map((cat) => (
             <button
               key={cat}
               type="button"
-              className={`chip ${category === cat ? 'chip-active' : ''}`}
-              onClick={() => handleCategoryChange(cat)}
+              className={`btn btn-sm rounded-pill px-3 py-2 fw-medium ${
+                category === cat ? 'btn-brand text-white' : 'btn-white border'
+              }`}
+              onClick={() => {
+                setCategory(cat);
+                setPage(1);
+              }}
             >
               {cat}
             </button>
           ))}
         </div>
 
-        <div className="sort-control">
-          <label htmlFor="sort-select" className="sort-label">
+        <div className="d-flex align-items-center gap-2">
+          <label htmlFor="sort" className="text-secondary small fw-medium mb-0">
             Sort:
           </label>
           <select
-            id="sort-select"
-            className="sort-select"
+            id="sort"
+            className="form-select form-select-sm"
+            style={{ width: 170 }}
             value={sort}
-            onChange={handleSortChange}
+            onChange={(e) => {
+              setSort(e.target.value);
+              setPage(1);
+            }}
           >
-            {SORT_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
+            <option value="price_asc">Price Low → High</option>
+            <option value="price_desc">Price High → Low</option>
+            <option value="name_asc">Name A → Z</option>
           </select>
         </div>
-      </section>
+      </div>
 
       {error && (
-        <div className="state-banner state-error" role="alert">
-          <p>{error}</p>
+        <div className="alert alert-danger d-flex justify-content-between align-items-center">
+          <span>{error}</span>
           <button
             type="button"
-            className="btn-secondary"
-            onClick={() => setRetryTick((t) => t + 1)}
+            className="btn btn-sm btn-outline-danger"
+            onClick={() => setRetry((r) => r + 1)}
           >
             Retry
           </button>
@@ -169,41 +121,42 @@ const ShopPage = ({ debouncedSearch }) => {
       )}
 
       {loading ? (
-        <div className="product-grid" aria-busy="true">
-          {Array.from({ length: 8 }).map((_, idx) => (
-            <div key={idx} className="product-card skeleton-card">
-              <div className="skeleton-tile" />
-              <div className="skeleton-line short" />
-              <div className="skeleton-line" />
-              <div className="skeleton-line tiny" />
-            </div>
-          ))}
+        <div className="text-center py-5 text-secondary">
+          <div className="spinner-border text-success mb-2" role="status" />
+          <p className="mb-0">Loading products...</p>
         </div>
       ) : products.length === 0 ? (
-        <div className="empty-state">
-          <p className="empty-title">No products found</p>
-          <p className="empty-subtitle">
+        <div className="card text-center py-5 border">
+          <h5 className="fw-semibold mb-1">No products found</h5>
+          <p className="text-secondary small mb-0">
             Try changing your search term or selecting another category.
           </p>
         </div>
       ) : (
         <>
-          <div className="product-grid">
+          <div className="row g-4">
             {products.map((product) => (
-              <ProductCard key={product._id} product={product} />
+              <div key={product._id} className="col-12 col-sm-6 col-lg-3">
+                <ProductCard
+                  product={product}
+                  qty={getQty(product._id)}
+                  onAdd={onAdd}
+                  onUpdateQty={onUpdateQty}
+                />
+              </div>
             ))}
           </div>
 
-          <div className="pagination-footer">
-            <p className="showing-text">
+          <div className="text-center mt-4">
+            <p className="text-secondary small mb-2">
               Showing {products.length} of {total} products
             </p>
-            {hasMore && (
+            {products.length < total && (
               <button
                 type="button"
-                className="btn-load-more"
-                onClick={handleLoadMore}
+                className="btn btn-outline-secondary px-4 fw-medium"
                 disabled={loadingMore}
+                onClick={() => setPage((p) => p + 1)}
               >
                 {loadingMore ? 'Loading...' : 'Load More'}
               </button>
@@ -213,6 +166,4 @@ const ShopPage = ({ debouncedSearch }) => {
       )}
     </main>
   );
-};
-
-export default ShopPage;
+}

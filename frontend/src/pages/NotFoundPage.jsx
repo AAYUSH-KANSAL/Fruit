@@ -1,21 +1,22 @@
-import React from 'react';
-import { Link } from 'react-router-dom';
-
-const NotFoundPage = () => {
+export default function NotFoundPage({ navigate }) {
   return (
-    <main className="page-container">
-      <div className="empty-state">
-        <p className="not-found-code">404</p>
-        <h1 className="empty-title">Page not found</h1>
-        <p className="empty-subtitle">
-          The page you are looking for doesn&apos;t exist or has been moved.
+    <main className="container py-5">
+      <div className="card text-center py-5 border">
+        <div className="display-4 fw-bold brand-green mb-2">404</div>
+        <h4 className="fw-semibold mb-2">Page not found</h4>
+        <p className="text-secondary small mb-3">
+          The page you are looking for doesn&apos;t exist.
         </p>
-        <Link to="/shop" className="btn-primary">
-          Back to Shop
-        </Link>
+        <div>
+          <button
+            type="button"
+            className="btn btn-brand text-white px-4 fw-semibold"
+            onClick={() => navigate('/shop')}
+          >
+            Back to Shop
+          </button>
+        </div>
       </div>
     </main>
   );
-};
-
-export default NotFoundPage;
+}
