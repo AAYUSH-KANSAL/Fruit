@@ -22,9 +22,7 @@ No Redux, no Context API, no extra UI or routing libraries.
 │   │   └── orderRoutes.js
 │   ├── middleware/
 │   │   └── errorHandler.js
-│   ├── data/
-│   │   └── freshcart-products.json
-│   ├── seed.js
+│   ├── seed.js                  # 24 products + seed script
 │   └── package.json
 └── frontend/                    # Normal React + Bootstrap 5 (no Redux/Context)
     ├── index.html
@@ -37,8 +35,7 @@ No Redux, no Context API, no extra UI or routing libraries.
         │   └── ProductCard.jsx
         ├── pages/
         │   ├── ShopPage.jsx
-        │   ├── CartPage.jsx
-        │   └── NotFoundPage.jsx
+        │   └── CartPage.jsx
         └── styles/index.css
 ```
 

@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import Navbar from './components/Navbar';
 import ShopPage from './pages/ShopPage';
 import CartPage from './pages/CartPage';
-import NotFoundPage from './pages/NotFoundPage';
 
 const STORAGE_KEY = 'freshcart_cart_v1';
 
@@ -174,7 +173,21 @@ export default function App() {
       )}
 
       {path !== '/shop' && path !== '/cart' && (
-        <NotFoundPage navigate={navigate} />
+        <main className="container py-5">
+          <div className="card text-center py-5 border">
+            <div className="display-4 fw-bold brand-green mb-2">404</div>
+            <h4 className="fw-semibold mb-2">Page not found</h4>
+            <div>
+              <button
+                type="button"
+                className="btn btn-brand text-white px-4 fw-semibold"
+                onClick={() => navigate('/shop')}
+              >
+                Back to Shop
+              </button>
+            </div>
+          </div>
+        </main>
       )}
     </div>
   );
