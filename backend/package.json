@@ -1,11 +1,10 @@
 {
   "name": "freshcart-backend",
   "version": "1.0.0",
-  "description": "FreshCart MERN backend REST API",
-  "main": "server.js",
+  "main": "app.js",
   "scripts": {
-    "start": "node server.js",
-    "dev": "node --watch server.js",
+    "start": "node app.js",
+    "dev": "node --watch app.js",
     "seed": "node seed.js"
   },
   "dependencies": {

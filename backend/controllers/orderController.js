@@ -1,67 +1,43 @@
 const Product = require('../models/Product');
 const Order = require('../models/Order');
-const { ApiError } = require('../middleware/errorHandler');
-const { validateAndPriceCart } = require('./cartController');
+const { createError } = require('../middleware/errorHandler');
+const { calculateQuote } = require('./cartController');
 
-// POST /api/orders
 const createOrder = async (req, res, next) => {
   const decremented = [];
-
   try {
-    // Re-price from DB and validate items & coupon
-    const quote = await validateAndPriceCart(req.body);
-
-    // Atomically decrement stock for each item one by one
-    const failingProductIds = [];
+    const quote = await calculateQuote(req.body);
+    const failedIds = [];
 
     for (const line of quote.lines) {
       const updated = await Product.findOneAndUpdate(
-        {
-          _id: line.productId,
-          stock: { $gte: line.qty },
-        },
-        {
-          $inc: { stock: -line.qty },
-        },
+        { _id: line.productId, stock: { $gte: line.qty } },
+        { $inc: { stock: -line.qty } },
         { new: true }
       );
-
       if (!updated) {
-        failingProductIds.push(line.productId);
-        continue;
+        failedIds.push(line.productId);
+      } else {
+        decremented.push({ productId: line.productId, qty: line.qty });
       }
-
-      decremented.push({ productId: line.productId, qty: line.qty });
     }
 
-    // Rollback all earlier decrements if any line failed
-    if (failingProductIds.length > 0) {
-      if (decremented.length > 0) {
-        await Promise.all(
-          decremented.map((item) =>
-            Product.findByIdAndUpdate(item.productId, {
-              $inc: { stock: item.qty },
-            })
-          )
-        );
-      }
-
-      throw new ApiError(
-        409,
-        'Insufficient stock for one or more items',
-        failingProductIds
+    if (failedIds.length > 0) {
+      await Promise.all(
+        decremented.map((d) =>
+          Product.findByIdAndUpdate(d.productId, { $inc: { stock: d.qty } })
+        )
       );
+      throw createError(409, 'Insufficient stock for one or more items', failedIds);
     }
-
-    const orderItems = quote.lines.map((line) => ({
-      product: line.productId,
-      name: line.name,
-      price: line.price,
-      qty: line.qty,
-    }));
 
     const order = await Order.create({
-      items: orderItems,
+      items: quote.lines.map((l) => ({
+        product: l.productId,
+        name: l.name,
+        price: l.price,
+        qty: l.qty,
+      })),
       subtotal: quote.subtotal,
       deliveryFee: quote.deliveryFee,
       discount: quote.discount,
@@ -69,23 +45,9 @@ const createOrder = async (req, res, next) => {
       coupon: quote.coupon,
     });
 
-    return res.status(201).json({ order });
+    res.status(201).json({ order });
   } catch (err) {
-    // Safety rollback if Order.create fails after stock was decremented
-    if (!(err instanceof ApiError) && decremented.length > 0) {
-      try {
-        await Promise.all(
-          decremented.map((item) =>
-            Product.findByIdAndUpdate(item.productId, {
-              $inc: { stock: item.qty },
-            })
-          )
-        );
-      } catch (rollbackErr) {
-        console.error('Rollback failed:', rollbackErr);
-      }
-    }
-    return next(err);
+    next(err);
   }
 };
 
